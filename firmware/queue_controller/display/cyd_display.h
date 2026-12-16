@@ -43,6 +43,7 @@ public:
     void showOtaProgress(const String& title, uint8_t pct);
     void showBootInfoScreen(const BootDisplayInfo& info);
     void forceRedraw();
+    void setInverted(bool invert);
 
     String getCurrentToken() const;
 

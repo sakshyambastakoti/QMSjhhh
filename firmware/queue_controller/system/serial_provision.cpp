@@ -62,7 +62,11 @@ void SerialProvision::handleLine(const String& line) {
     arg.trim();
 
     if (cmd == "HELP") {
-        Serial.println(F("Commands: STATUS | SET_MAC AA:BB:CC:DD:EE:FF | CLEAR_MAC | SET_PIN <pin> | SET_AP <ssid> <pass> | SET_VOL <0-100> | CHIME | REBOOT"));
+        Serial.println(F("Commands: STATUS | SET_MAC AA:BB:CC:DD:EE:FF | CLEAR_MAC | SET_PIN <pin> | SET_AP <ssid> <pass> | SET_VOL <0-100> | INVERT <0|1> | CHIME | REBOOT"));
+    } else if (cmd == "INVERT") {
+        bool inv = (arg.toInt() != 0);
+        display_->setInverted(inv);
+        Serial.printf("[PROV] Display inversion set to %d\n", inv ? 1 : 0);
     } else if (cmd == "STATUS") {
         printStatus();
     } else if (cmd == "SET_MAC") {

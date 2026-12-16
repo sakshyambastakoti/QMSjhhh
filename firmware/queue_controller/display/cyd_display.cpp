@@ -9,8 +9,9 @@ constexpr uint8_t BL_PWM_CH = 0;
 
 // Exact Pitch-Black + Glowing Red P10 Bank LED Matrix Palette
 constexpr uint16_t COL_BLACK       = 0x0000; // Pure pitch black
-constexpr uint16_t COL_DIVIDER     = 0x18E3; // Subtle dark hairline for boot screen
-constexpr uint16_t COL_HEADER_TXT  = 0x9CF3; // Clean muted silver-grey ("NOW SERVING")
+constexpr uint16_t COL_DIVIDER     = 0x18E3; // Subtle dark hairline
+constexpr uint16_t COL_COUNTER_HDR = 0xAD55; // Clean silver for COUNTER label
+constexpr uint16_t COL_SERVING_HDR = 0xCE79; // Crisp light silver for NOW SERVING
 constexpr uint16_t COL_BOOT_BG     = 0x0841; // Deep obsidian for boot diagnostics
 constexpr uint16_t COL_BOOT_CARD   = 0x10A3;
 
@@ -25,67 +26,68 @@ constexpr uint16_t COL_DOT_WAIT    = 0xFD20; // Amber waiting indicator
 constexpr uint16_t COL_DOT_AUDIO   = 0x3E7F; // Cyan audio active indicator
 constexpr uint16_t COL_DOT_ERR     = 0xF800; // Red lockout indicator
 
-String   lastTokDrawn;
+String   lastMainDrawn;
+String   lastCtrHdrDrawn;
 bool     lastFlashDrawn = false;
 uint16_t lastDotCol     = 0;
 
-// 10x11 Double-Stroke Bank P10 LED Matrix Font (10 bits per row, MSB = col 0)
-struct Glyph10x11 {
+// Variable-width 11-row Double-Stroke Bank P10 LED Matrix Font
+struct GlyphDef {
     char ch;
-    uint16_t rows[11];
+    uint8_t cols;
+    uint16_t rows[11]; // MSB of `cols`-bit width
 };
 
-constexpr Glyph10x11 GLYPHS[] = {
-    {' ', {0,0,0,0,0,0,0,0,0,0,0}},
-    {'-', {0x000,0x000,0x000,0x000,0x3FE,0x3FE,0x000,0x000,0x000,0x000,0x000}},
-    {'_', {0x000,0x000,0x000,0x000,0x000,0x000,0x000,0x000,0x000,0x3FF,0x3FF}},
-    // 0: Double-stroke oval with 2x2 center pip (matches reference image)
-    {'0', {0x0FC,0x1FE,0x303,0x303,0x333,0x333,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'1', {0x030,0x070,0x0F0,0x1B0,0x030,0x030,0x030,0x030,0x030,0x1FE,0x1FE}},
-    {'2', {0x0FC,0x1FE,0x303,0x003,0x006,0x03C,0x0F0,0x1C0,0x300,0x3FF,0x3FF}},
-    {'3', {0x1FC,0x3FE,0x003,0x003,0x07E,0x07E,0x003,0x003,0x303,0x3FE,0x1FC}},
-    {'4', {0x01C,0x03C,0x06C,0x0CC,0x18C,0x30C,0x3FF,0x3FF,0x00C,0x00C,0x00C}},
-    {'5', {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FE,0x003,0x003,0x303,0x3FE,0x1FC}},
-    {'6', {0x0FC,0x1FE,0x300,0x300,0x3FC,0x3FE,0x303,0x303,0x303,0x1FE,0x0FC}},
-    // 7: Double-stroke top bar + diagonal sweep + vertical stem (matches reference image)
-    {'7', {0x3FF,0x3FF,0x003,0x006,0x00C,0x018,0x030,0x060,0x060,0x060,0x060}},
-    {'8', {0x0FC,0x1FE,0x303,0x303,0x1FE,0x1FE,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'9', {0x0FC,0x1FE,0x303,0x303,0x303,0x1FF,0x0FF,0x003,0x003,0x1FE,0x0FC}},
-    // A: 45-degree peaked double-stroke roof + crossbar + legs (matches reference image)
-    {'A', {0x030,0x078,0x0CC,0x186,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303}},
-    {'B', {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FE,0x303,0x303,0x303,0x3FE,0x3FC}},
-    {'C', {0x0FC,0x1FE,0x303,0x300,0x300,0x300,0x300,0x300,0x303,0x1FE,0x0FC}},
-    {'D', {0x3F8,0x3FC,0x306,0x303,0x303,0x303,0x303,0x303,0x306,0x3FC,0x3F8}},
-    {'E', {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FC,0x300,0x300,0x300,0x3FF,0x3FF}},
-    {'F', {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FC,0x300,0x300,0x300,0x300,0x300}},
-    {'G', {0x0FC,0x1FE,0x303,0x300,0x300,0x33F,0x33F,0x303,0x303,0x1FE,0x0FC}},
-    {'H', {0x303,0x303,0x303,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303,0x303}},
-    {'I', {0x1FE,0x1FE,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x1FE,0x1FE}},
-    {'J', {0x0FF,0x0FF,0x00C,0x00C,0x00C,0x00C,0x00C,0x30C,0x30C,0x1F8,0x0F0}},
-    {'K', {0x303,0x306,0x30C,0x318,0x3F0,0x3E0,0x330,0x318,0x30C,0x306,0x303}},
-    {'L', {0x300,0x300,0x300,0x300,0x300,0x300,0x300,0x300,0x300,0x3FF,0x3FF}},
-    {'M', {0x303,0x387,0x3CF,0x3FF,0x333,0x303,0x303,0x303,0x303,0x303,0x303}},
-    {'N', {0x303,0x383,0x3C3,0x363,0x333,0x31B,0x30F,0x307,0x303,0x303,0x303}},
-    {'O', {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'P', {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x300,0x300,0x300,0x300,0x300}},
-    {'Q', {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x333,0x31E,0x1FE,0x0FB}},
-    {'R', {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x330,0x318,0x30C,0x306,0x303}},
-    {'S', {0x0FC,0x1FE,0x303,0x300,0x1FC,0x0FE,0x003,0x003,0x303,0x1FE,0x0FC}},
-    {'T', {0x3FF,0x3FF,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030}},
-    {'U', {0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'V', {0x303,0x303,0x303,0x303,0x303,0x303,0x186,0x186,0x0CC,0x078,0x030}},
-    {'W', {0x303,0x303,0x303,0x303,0x303,0x333,0x333,0x3FF,0x1FE,0x186,0x102}},
-    {'X', {0x303,0x303,0x186,0x0CC,0x078,0x078,0x0CC,0x186,0x303,0x303,0x303}},
-    {'Y', {0x303,0x303,0x186,0x0CC,0x078,0x030,0x030,0x030,0x030,0x030,0x030}},
-    {'Z', {0x3FF,0x3FF,0x006,0x00C,0x018,0x030,0x060,0x0C0,0x180,0x3FF,0x3FF}}
+constexpr GlyphDef GLYPHS[] = {
+    {' ', 2, {0,0,0,0,0,0,0,0,0,0,0}},
+    {':', 2, {0x0,0x0,0x3,0x3,0x0,0x0,0x0,0x3,0x3,0x0,0x0}},
+    {'-', 8, {0x00,0x00,0x00,0x00,0xFF,0xFF,0x00,0x00,0x00,0x00,0x00}},
+    {'_', 8, {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xFF,0xFF}},
+    // 0: Double-stroke oval with 2x2 center pip
+    {'0', 10, {0x0FC,0x1FE,0x303,0x303,0x333,0x333,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'1', 8,  {0x18,0x38,0x78,0xD8,0x18,0x18,0x18,0x18,0x18,0xFF,0xFF}},
+    {'2', 10, {0x0FC,0x1FE,0x303,0x003,0x006,0x03C,0x0F0,0x1C0,0x300,0x3FF,0x3FF}},
+    {'3', 10, {0x1FC,0x3FE,0x003,0x003,0x07E,0x07E,0x003,0x003,0x303,0x3FE,0x1FC}},
+    {'4', 10, {0x01C,0x03C,0x06C,0x0CC,0x18C,0x30C,0x3FF,0x3FF,0x00C,0x00C,0x00C}},
+    {'5', 10, {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FE,0x003,0x003,0x303,0x3FE,0x1FC}},
+    {'6', 10, {0x0FC,0x1FE,0x300,0x300,0x3FC,0x3FE,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'7', 10, {0x3FF,0x3FF,0x003,0x006,0x00C,0x018,0x030,0x060,0x060,0x060,0x060}},
+    {'8', 10, {0x0FC,0x1FE,0x303,0x303,0x1FE,0x1FE,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'9', 10, {0x0FC,0x1FE,0x303,0x303,0x303,0x1FF,0x0FF,0x003,0x003,0x1FE,0x0FC}},
+    {'A', 10, {0x030,0x078,0x0CC,0x186,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303}},
+    {'B', 10, {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FE,0x303,0x303,0x303,0x3FE,0x3FC}},
+    {'C', 9,  {0x07E,0x0FF,0x183,0x180,0x180,0x180,0x180,0x180,0x183,0x0FF,0x07E}},
+    {'D', 10, {0x3F8,0x3FC,0x306,0x303,0x303,0x303,0x303,0x303,0x306,0x3FC,0x3F8}},
+    {'E', 9,  {0x1FF,0x1FF,0x180,0x180,0x1FC,0x1FC,0x180,0x180,0x180,0x1FF,0x1FF}},
+    {'F', 9,  {0x1FF,0x1FF,0x180,0x180,0x1FC,0x1FC,0x180,0x180,0x180,0x180,0x180}},
+    {'G', 10, {0x0FC,0x1FE,0x303,0x300,0x300,0x33F,0x33F,0x303,0x303,0x1FE,0x0FC}},
+    {'H', 10, {0x303,0x303,0x303,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303,0x303}},
+    {'I', 6,  {0x3F,0x3F,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x3F,0x3F}},
+    {'J', 9,  {0x07F,0x07F,0x006,0x006,0x006,0x006,0x006,0x186,0x186,0x0FC,0x078}},
+    {'K', 10, {0x303,0x306,0x30C,0x318,0x3F0,0x3E0,0x330,0x318,0x30C,0x306,0x303}},
+    {'L', 9,  {0x180,0x180,0x180,0x180,0x180,0x180,0x180,0x180,0x180,0x1FF,0x1FF}},
+    {'M', 10, {0x303,0x387,0x3CF,0x3FF,0x333,0x303,0x303,0x303,0x303,0x303,0x303}},
+    {'N', 10, {0x303,0x383,0x3C3,0x363,0x333,0x31B,0x30F,0x307,0x303,0x303,0x303}},
+    {'O', 10, {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'P', 10, {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x300,0x300,0x300,0x300,0x300}},
+    {'Q', 10, {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x333,0x31E,0x1FE,0x0FB}},
+    {'R', 10, {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x330,0x318,0x30C,0x306,0x303}},
+    {'S', 10, {0x0FC,0x1FE,0x303,0x300,0x1FC,0x0FE,0x003,0x003,0x303,0x1FE,0x0FC}},
+    {'T', 10, {0x3FF,0x3FF,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030}},
+    {'U', 10, {0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'V', 10, {0x303,0x303,0x303,0x303,0x303,0x303,0x186,0x186,0x0CC,0x078,0x030}},
+    {'W', 10, {0x303,0x303,0x303,0x303,0x303,0x333,0x333,0x3FF,0x1FE,0x186,0x102}},
+    {'X', 10, {0x303,0x303,0x186,0x0CC,0x078,0x078,0x0CC,0x186,0x303,0x303,0x303}},
+    {'Y', 10, {0x303,0x303,0x186,0x0CC,0x078,0x030,0x030,0x030,0x030,0x030,0x030}},
+    {'Z', 10, {0x3FF,0x3FF,0x006,0x00C,0x018,0x030,0x060,0x0C0,0x180,0x3FF,0x3FF}}
 };
 
-const uint16_t* findGlyph(char raw) {
+const GlyphDef& findGlyph(char raw) {
     char c = static_cast<char>(toupper(static_cast<unsigned char>(raw)));
     for (size_t i = 0; i < sizeof(GLYPHS) / sizeof(GLYPHS[0]); ++i) {
-        if (GLYPHS[i].ch == c) return GLYPHS[i].rows;
+        if (GLYPHS[i].ch == c) return GLYPHS[i];
     }
-    return GLYPHS[0].rows;
+    return GLYPHS[0];
 }
 
 void drawLedPip(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t outerCol, uint16_t coreCol) {
@@ -95,77 +97,82 @@ void drawLedPip(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t outerCol, u
     }
 }
 
-void drawGlyph10x11(
+void drawGlyph(
     int16_t x,
     int16_t y,
     int16_t stepX,
     int16_t stepY,
     int16_t dotW,
     int16_t dotH,
-    char ch,
+    const GlyphDef& g,
     uint16_t outerCol,
     uint16_t coreCol
 ) {
-    const uint16_t* rows = findGlyph(ch);
+    uint16_t msb = 1U << (g.cols - 1);
     for (uint8_t r = 0; r < 11; ++r) {
-        uint16_t bits = rows[r];
+        uint16_t bits = g.rows[r];
         if (bits == 0) continue;
         int16_t py = y + r * stepY;
-        for (uint8_t c = 0; c < 10; ++c) {
-            if (bits & (0x200U >> c)) {
+        for (uint8_t c = 0; c < g.cols; ++c) {
+            if (bits & (msb >> c)) {
                 drawLedPip(x + c * stepX, py, dotW, dotH, outerCol, coreCol);
             }
         }
     }
 }
 
-void renderMainTokenBoard(const String& rawToken, bool flash) {
-    // Clear main display zone cleanly to pitch black
-    tft.fillRect(0, 48, 320, 192, COL_BLACK);
+void renderMainTokenBoard(const String& displayLine, bool flash) {
+    tft.fillRect(0, 62, 320, 178, COL_BLACK);
 
-    String tok = rawToken;
-    tok.trim();
-    tok.toUpperCase();
-    if (tok.isEmpty()) tok = "---";
-    if (tok.length() > 6) tok = tok.substring(0, 6);
+    String line = displayLine;
+    line.trim();
+    line.toUpperCase();
+    if (line.isEmpty()) line = "C1: ---";
 
-    uint8_t len = static_cast<uint8_t>(tok.length());
-    int16_t stepX, dotW, charGap, stepY, dotH;
-    if (len <= 3) {
-        stepX = 8; dotW = 6; charGap = 12;
-        stepY = 14; dotH = 10;
-    } else if (len == 4) {
-        stepX = 7; dotW = 5; charGap = 8;
-        stepY = 14; dotH = 10;
-    } else if (len == 5) {
-        stepX = 5; dotW = 4; charGap = 7;
-        stepY = 13; dotH = 9;
-    } else {
-        stepX = 4; dotW = 3; charGap = 6;
-        stepY = 12; dotH = 8;
+    // Sum total matrix columns needed
+    int16_t totalCols = 0;
+    for (size_t i = 0; i < line.length(); ++i) {
+        totalCols += findGlyph(line[i]).cols;
     }
 
-    int16_t glyphW = 9 * stepX + dotW;
+    // Choose crisp stepX/dotW to fit 304 px safely
+    int16_t stepX = 5;
+    int16_t dotW  = 4;
+    int16_t charGap = 5;
+    int16_t stepY = 13;
+    int16_t dotH  = 9;
+
+    auto calcWidth = [&](int16_t sx, int16_t dw, int16_t gap) -> int16_t {
+        int16_t w = 0;
+        for (size_t i = 0; i < line.length(); ++i) {
+            uint8_t cols = findGlyph(line[i]).cols;
+            w += (cols - 1) * sx + dw;
+            if (i + 1 < line.length()) w += gap;
+        }
+        return w;
+    };
+
+    int16_t totalW = calcWidth(stepX, dotW, charGap);
+    if (totalW > 304) {
+        stepX = 4; dotW = 3; charGap = 4; stepY = 12; dotH = 9;
+        totalW = calcWidth(stepX, dotW, charGap);
+    }
+    if (totalW > 308) {
+        stepX = 3; dotW = 2; charGap = 3; stepY = 11; dotH = 8;
+        totalW = calcWidth(stepX, dotW, charGap);
+    }
+
     int16_t glyphH = 10 * stepY + dotH;
-    int16_t totalW = len * glyphW + (len - 1) * charGap;
-    int16_t startX = (320 - totalW) / 2;
-    int16_t startY = 54 + (176 - glyphH) / 2;
+    int16_t curX   = (320 - totalW) / 2;
+    int16_t startY = 64 + (170 - glyphH) / 2;
 
     uint16_t outerCol = flash ? COL_FLASH_OUTER : COL_LED_OUTER;
     uint16_t coreCol  = flash ? COL_FLASH_CORE  : COL_LED_CORE;
 
-    for (uint8_t i = 0; i < len; ++i) {
-        drawGlyph10x11(
-            startX + i * (glyphW + charGap),
-            startY,
-            stepX,
-            stepY,
-            dotW,
-            dotH,
-            tok[i],
-            outerCol,
-            coreCol
-        );
+    for (size_t i = 0; i < line.length(); ++i) {
+        const GlyphDef& g = findGlyph(line[i]);
+        drawGlyph(curX, startY, stepX, stepY, dotW, dotH, g, outerCol, coreCol);
+        curX += (g.cols - 1) * stepX + dotW + charGap;
     }
 }
 } // namespace
@@ -184,15 +191,28 @@ bool CydDisplay::begin(uint8_t brightnessPct) {
     setBrightness(brightnessPct);
 
     tft.init();
+    // Fix CYD panel inversion so 0x0000 is true pitch-black and red is true red
+    tft.invertDisplay(true);
     tft.setRotation(1); // Landscape 320x240
     tft.fillScreen(COL_BLACK);
 
     token_         = "---";
-    counterNum_    = "01";
+    counterNum_    = "1";
+    counterLabel_  = "COUNTER 01";
     statusText_    = "BOOT";
     uiInitialized_ = false;
     dirty_         = true;
     return true;
+}
+
+void CydDisplay::setInverted(bool invert) {
+    if (!mutex_) return;
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
+        tft.invertDisplay(invert);
+        uiInitialized_ = false;
+        dirty_         = true;
+        xSemaphoreGive(mutex_);
+    }
 }
 
 void CydDisplay::setBrightness(uint8_t brightnessPct) {
@@ -215,7 +235,10 @@ void CydDisplay::setTokenWithCounter(const char* text, const char* counterNumTex
         if (counterNumText) {
             String c(counterNumText);
             c.trim();
-            if (!c.isEmpty()) counterNum_ = c;
+            if (!c.isEmpty()) {
+                int num = c.toInt();
+                counterNum_ = num > 0 ? String(num) : c;
+            }
         }
 
         token_ = nextTok;
@@ -235,9 +258,8 @@ void CydDisplay::setTokenWithCounter(const char* text, const char* counterNumTex
 void CydDisplay::setCounterNumber(uint8_t counterNum) {
     if (!mutex_) return;
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
-        char buf[8];
-        snprintf(buf, sizeof(buf), "%02u", counterNum == 0 ? 1 : counterNum);
-        counterNum_ = String(buf);
+        counterNum_ = String(counterNum == 0 ? 1 : counterNum);
+        dirty_      = true;
         xSemaphoreGive(mutex_);
     }
 }
@@ -245,7 +267,20 @@ void CydDisplay::setCounterNumber(uint8_t counterNum) {
 void CydDisplay::setCounterLabel(const char* counterLabel) {
     if (!mutex_ || !counterLabel) return;
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
-        counterLabel_ = String(counterLabel);
+        String next(counterLabel);
+        next.trim();
+        if (!next.isEmpty()) {
+            counterLabel_ = next;
+            String digits;
+            for (size_t i = 0; i < next.length(); ++i) {
+                if (isDigit(next[i])) digits += next[i];
+            }
+            if (!digits.isEmpty()) {
+                int n = digits.toInt();
+                counterNum_ = n > 0 ? String(n) : digits;
+            }
+            dirty_ = true;
+        }
         xSemaphoreGive(mutex_);
     }
 }
@@ -325,11 +360,13 @@ void CydDisplay::service() {
 }
 
 void CydDisplay::renderDashboard() {
-    String tok;
+    String tok, ctrNum, ctrHdr;
     bool cliOk = false, authLock = false, busy = false, flash = false;
 
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
         tok      = token_;
+        ctrNum   = counterNum_;
+        ctrHdr   = counterLabel_;
         cliOk    = clientConnected_;
         authLock = authLocked_;
         busy     = audioBusy_;
@@ -342,28 +379,39 @@ void CydDisplay::renderDashboard() {
 
     if (!uiInitialized_) {
         tft.fillScreen(COL_BLACK);
+        lastMainDrawn   = "";
+        lastCtrHdrDrawn = "";
+        lastFlashDrawn  = false;
+        lastDotCol      = 0xFFFF;
+        uiInitialized_  = true;
+    }
 
-        // Exact "NOW SERVING" bold clean header on pitch black
+    // Header Line 1: COUNTER 01  |  Header Line 2: NOW SERVING
+    if (ctrHdr != lastCtrHdrDrawn) {
+        tft.fillRect(0, 0, 320, 60, COL_BLACK);
         tft.setTextDatum(MC_DATUM);
-        tft.setTextColor(COL_HEADER_TXT, COL_BLACK);
-        tft.drawString("NOW SERVING", 160, 26, 4);
+        tft.setTextColor(COL_COUNTER_HDR, COL_BLACK);
+        tft.drawString(ctrHdr, 160, 14, 2);
 
-        lastTokDrawn   = "";
-        lastFlashDrawn = false;
-        lastDotCol     = 0xFFFF;
-        uiInitialized_ = true;
+        tft.setTextColor(COL_SERVING_HDR, COL_BLACK);
+        tft.drawString("NOW SERVING", 160, 39, 4);
+        tft.drawFastHLine(24, 58, 272, COL_DIVIDER);
+        lastCtrHdrDrawn = ctrHdr;
+        lastDotCol      = 0xFFFF; // Redraw corner dot over cleared header
     }
 
     // Tiny 3px status dot in top-right corner
     uint16_t dotCol = authLock ? COL_DOT_ERR : (busy ? COL_DOT_AUDIO : (cliOk ? COL_DOT_ONLINE : COL_DOT_WAIT));
     if (dotCol != lastDotCol) {
-        tft.fillCircle(310, 10, 3, dotCol);
+        tft.fillCircle(308, 12, 3, dotCol);
         lastDotCol = dotCol;
     }
 
-    if (tok != lastTokDrawn || flash != lastFlashDrawn) {
-        renderMainTokenBoard(tok, flash);
-        lastTokDrawn   = tok;
+    // Main LED Board: "C1: 001" (or "C1: ---")
+    String mainLine = "C" + ctrNum + ": " + tok;
+    if (mainLine != lastMainDrawn || flash != lastFlashDrawn) {
+        renderMainTokenBoard(mainLine, flash);
+        lastMainDrawn  = mainLine;
         lastFlashDrawn = flash;
     }
 }
@@ -377,12 +425,12 @@ void CydDisplay::showBootInfoScreen(const BootDisplayInfo& info) {
     tft.setTextColor(COL_DOT_AUDIO, COL_BOOT_CARD);
     tft.drawString("QMS CYD BOOT INFO", 12, 15, 2);
     tft.setTextDatum(MR_DATUM);
-    tft.setTextColor(COL_HEADER_TXT, COL_BOOT_CARD);
+    tft.setTextColor(COL_COUNTER_HDR, COL_BOOT_CARD);
     tft.drawString("v" + info.fwVersion, 308, 15, 2);
 
     auto row = [](int16_t y, const char* key, const String& val, uint16_t valCol) {
         tft.setTextDatum(TL_DATUM);
-        tft.setTextColor(COL_HEADER_TXT, COL_BOOT_BG);
+        tft.setTextColor(COL_COUNTER_HDR, COL_BOOT_BG);
         tft.drawString(key, 14, y, 2);
         tft.setTextColor(valCol, COL_BOOT_BG);
         tft.drawString(val, 112, y, 2);
@@ -395,7 +443,7 @@ void CydDisplay::showBootInfoScreen(const BootDisplayInfo& info) {
     row(118, "Client:",   info.clientConnected ? ("Connected " + info.clientMac) : String("Waiting for PC ESP-LINK..."), info.clientConnected ? COL_DOT_ONLINE : COL_DOT_WAIT);
     row(138, "Counter:",  info.counterLabel + " (#" + String(info.counterNumber) + ")", TFT_WHITE);
     row(158, "Audio:",    "GPIO26 DAC | 16kHz | Vol " + String(info.volumePct) + "%", TFT_WHITE);
-    row(178, "System:",   String("SD: ") + (info.sdReady ? "OK" : "NONE") + " | WDT: 5s | Bri: " + String(info.brightnessPct) + "%", COL_HEADER_TXT);
+    row(178, "System:",   String("SD: ") + (info.sdReady ? "OK" : "NONE") + " | WDT: 5s | Bri: " + String(info.brightnessPct) + "%", COL_COUNTER_HDR);
 
     tft.drawFastHLine(12, 206, 296, COL_DIVIDER);
     tft.setTextDatum(MC_DATUM);
