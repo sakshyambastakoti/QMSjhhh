@@ -21,6 +21,7 @@ struct BootDisplayInfo {
     bool sdReady;
     uint8_t volumePct;
     uint8_t brightnessPct;
+    String resetReason;
 };
 
 class CydDisplay {

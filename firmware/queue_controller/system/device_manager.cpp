@@ -65,7 +65,7 @@ void DeviceManager::loadSettings(DeviceSettings& s) {
     s.deviceId      = prefs.getString("dev_id", getChipDeviceId());
     s.counterLabel  = prefs.getString("ctr", "COUNTER 01");
     s.counterNumber = prefs.getUChar("ctr_no", 1);
-    s.volumePct     = prefs.getUChar("vol", 40);
+    s.volumePct     = prefs.getUChar("vol", 30);
     s.brightnessPct = prefs.getUChar("bri", 100);
     s.otaEnabled    = prefs.getBool("ota", true);
     prefs.end();
@@ -74,7 +74,7 @@ void DeviceManager::loadSettings(DeviceSettings& s) {
     if (s.apPass.length() < 8) s.apPass = DEFAULT_AP_PASS;
     if (s.apChannel < 1 || s.apChannel > 13) s.apChannel = DEFAULT_AP_CHANNEL;
     if (s.counterNumber == 0) s.counterNumber = 1;
-    if (s.volumePct > 100) s.volumePct = 40;
+    if (s.volumePct > 100) s.volumePct = 30;
     if (s.brightnessPct < 10 || s.brightnessPct > 100) s.brightnessPct = 100;
 }
 

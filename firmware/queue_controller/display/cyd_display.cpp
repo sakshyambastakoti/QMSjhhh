@@ -2,7 +2,6 @@
 #include "../config/pins.h"
 #include "../config/device_config.h"
 #include <TFT_eSPI.h>
-#include <Fonts/GFXFF/FreeSans12pt7b.h>
 
 namespace {
 TFT_eSPI tft = TFT_eSPI();
@@ -18,7 +17,7 @@ constexpr uint16_t COL_BOOT_LABEL  = 0xAD55;
 // Pure Bank 7-Segment Red LED Colors
 constexpr uint16_t COL_SEG_RED     = 0xF800; // Vivid pure LED red (#FF0000)
 constexpr uint16_t COL_SEG_FLASH   = 0xFA60; // Bright coral-red pulse on new call
-constexpr uint16_t COL_SEG_GHOST   = 0x1000; // Subtle unlit 7-segment LED glass trace
+constexpr uint16_t COL_SEG_GHOST   = 0x0000; // Pitch black unlit segments for max contrast
 
 constexpr uint16_t COL_DOT_ONLINE  = 0x07EC; // Boot diagnostics accent
 constexpr uint16_t COL_DOT_WAIT    = 0xFD20;
@@ -107,17 +106,17 @@ int16_t glyphWidth7Seg(char ch, int16_t digitW, int16_t segT) {
 }
 
 void renderSevenSegBoard(const String& displayLine, bool flash) {
-    tft.fillRect(0, 56, 320, 184, COL_BLACK);
+    tft.fillRect(0, 54, 320, 186, COL_BLACK);
 
     String line = displayLine;
     line.trim();
     line.toUpperCase();
     if (line.isEmpty()) line = "C1: 0000";
 
-    int16_t digitW = 36;
-    int16_t digitH = 84;
-    int16_t segT   = 7;
-    int16_t gapX   = 7;
+    int16_t digitW = 42;
+    int16_t digitH = 132;
+    int16_t segT   = 9;
+    int16_t gapX   = 6;
 
     auto calcWidth = [&](int16_t dw, int16_t st, int16_t gx) -> int16_t {
         int16_t w = 0;
@@ -131,17 +130,17 @@ void renderSevenSegBoard(const String& displayLine, bool flash) {
     };
 
     int16_t totalW = calcWidth(digitW, segT, gapX);
-    if (totalW > 296) {
-        digitW = 30; digitH = 74; segT = 6; gapX = 6;
+    if (totalW > 304) {
+        digitW = 35; digitH = 116; segT = 8; gapX = 5;
         totalW = calcWidth(digitW, segT, gapX);
     }
-    if (totalW > 306) {
-        digitW = 25; digitH = 64; segT = 5; gapX = 5;
+    if (totalW > 308) {
+        digitW = 29; digitH = 98; segT = 7; gapX = 4;
         totalW = calcWidth(digitW, segT, gapX);
     }
 
     int16_t curX   = (320 - totalW) / 2;
-    int16_t startY = 58 + (176 - digitH) / 2;
+    int16_t startY = 56 + (180 - digitH) / 2;
     uint16_t litCol = flash ? COL_SEG_FLASH : COL_SEG_RED;
 
     for (size_t i = 0; i < line.length(); ++i) {
@@ -356,16 +355,16 @@ void CydDisplay::renderDashboard() {
     if (!uiInitialized_) {
         tft.fillScreen(COL_BLACK);
 
-        // Sharp pure-white 1px header rectangle + clean FreeSans12pt7b typography (no dot)
-        tft.drawRect(10, 10, 300, 38, TFT_WHITE);
-        tft.setFreeFont(&FreeSans12pt7b);
+        // Sharp pure-white 1px header rectangle + bold FreeSansBold12pt7b typography (no dot)
+        tft.drawRect(8, 8, 304, 42, TFT_WHITE);
+        tft.setFreeFont(&FreeSansBold12pt7b);
         tft.setTextColor(TFT_WHITE, COL_BLACK);
 
         tft.setTextDatum(ML_DATUM);
-        tft.drawString("Counter", 22, 28);
+        tft.drawString("Counter", 20, 29);
 
         tft.setTextDatum(MR_DATUM);
-        tft.drawString("Now Serving", 298, 28);
+        tft.drawString("Now Serving", 300, 29);
         tft.setFreeFont(nullptr);
 
         lastMainDrawn  = "";
@@ -410,7 +409,8 @@ void CydDisplay::showBootInfoScreen(const BootDisplayInfo& info) {
     row(118, "Client:",   info.clientConnected ? ("Connected " + info.clientMac) : String("Waiting for PC ESP-LINK..."), info.clientConnected ? COL_DOT_ONLINE : COL_DOT_WAIT);
     row(138, "Counter:",  info.counterLabel + " (#" + String(info.counterNumber) + ")", TFT_WHITE);
     row(158, "Audio:",    "GPIO26 DAC | 16kHz | Vol " + String(info.volumePct) + "%", TFT_WHITE);
-    row(178, "System:",   String("SD: ") + (info.sdReady ? "OK" : "NONE") + " | WDT: 5s | Bri: " + String(info.brightnessPct) + "%", COL_BOOT_LABEL);
+    row(178, "System:",   String("SD: ") + (info.sdReady ? "OK" : "NONE") + " | Reset: " + info.resetReason,
+        info.resetReason == "BROWNOUT" ? COL_DOT_WAIT : COL_BOOT_LABEL);
 
     tft.drawFastHLine(12, 206, 296, COL_DIVIDER);
     tft.setTextDatum(MC_DATUM);

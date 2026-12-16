@@ -31,6 +31,7 @@ export class EspClient extends EventEmitter {
         this.liveDroppedFrames = 0;
         this.livePumpTimer = null;
         this.maxBufferedFrames = 6; // ~240 ms (6 * 40 ms = 240 ms <= 250 ms budget)
+        this.audioClipUploading = false;
     }
 
     getStateSnapshot() {
@@ -99,6 +100,11 @@ export class EspClient extends EventEmitter {
                     this.authenticate().catch(() => {});
                 }
             } catch (err) {
+                if (this.audioClipUploading) {
+                    // Do not treat single-threaded httpd clip upload busy time as a Wi-Fi drop
+                    this.watchdogTimer = setTimeout(tick, 3000);
+                    return;
+                }
                 this.consecutiveFailures++;
                 this.lastError = err?.message || 'Health check failed';
 
@@ -255,27 +261,32 @@ export class EspClient extends EventEmitter {
         if (!Buffer.isBuffer(pcmBuffer) || pcmBuffer.length === 0) {
             return { ok: true, bytes_received: 0 };
         }
-        const res = await this.authedRequest(
-            (tok) => [
-                `${this.espBaseUrl}/api/audio/clip`,
-                {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/octet-stream',
-                        'X-Session-Token': tok,
-                        ...(requestId ? { 'X-Request-Id': requestId } : {})
-                    },
-                    body: pcmBuffer
-                }
-            ],
-            15000
-        );
+        this.audioClipUploading = true;
+        try {
+            const res = await this.authedRequest(
+                (tok) => [
+                    `${this.espBaseUrl}/api/audio/clip`,
+                    {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/octet-stream',
+                            'X-Session-Token': tok,
+                            ...(requestId ? { 'X-Request-Id': requestId } : {})
+                        },
+                        body: pcmBuffer
+                    }
+                ],
+                20000
+            );
 
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            throw new Error(data.error || `POST /api/audio/clip HTTP ${res.status}`);
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.error || `POST /api/audio/clip HTTP ${res.status}`);
+            }
+            return data;
+        } finally {
+            this.audioClipUploading = false;
         }
-        return data;
     }
 
     async sendConfig(cfg) {

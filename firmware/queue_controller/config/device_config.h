@@ -34,7 +34,7 @@ constexpr size_t   REQUEST_ID_CACHE_SIZE  = 16;    // RAM-only idempotent reques
 // Standardized Audio Pipeline (16 kHz, 16-bit signed LE mono PCM -> GPIO 26 DAC)
 // ============================================================================
 constexpr uint32_t AUDIO_SAMPLE_RATE      = 16000;
-constexpr size_t   AUDIO_RINGBUF_BYTES    = 32768; // 32 KB FreeRTOS byte ring buffer (~1.02 s)
+constexpr size_t   AUDIO_RINGBUF_BYTES    = 65536; // 64 KB FreeRTOS byte ring buffer (~2.04 s)
 constexpr size_t   AUDIO_PREROLL_BYTES    = 5120;  // 160 ms jitter buffer (4 x 40 ms frames)
 constexpr size_t   AUDIO_WS_FRAME_BYTES   = 1280;  // 40 ms frame (640 samples * 2 bytes)
 

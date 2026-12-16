@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_ota_ops.h>
+#include <esp_system.h>
 
 #include "config/pins.h"
 #include "config/device_config.h"
@@ -35,6 +36,19 @@ uint32_t lastStateSyncMs = 0;
 bool     bootScreenActive = true;
 uint32_t bootScreenUntilMs = 0;
 
+static const char* getResetReasonStr() {
+    switch (esp_reset_reason()) {
+        case ESP_RST_POWERON:  return "POWERON";
+        case ESP_RST_SW:       return "SW";
+        case ESP_RST_PANIC:    return "PANIC";
+        case ESP_RST_INT_WDT:  return "INT_WDT";
+        case ESP_RST_TASK_WDT: return "TASK_WDT";
+        case ESP_RST_WDT:      return "WDT";
+        case ESP_RST_BROWNOUT: return "BROWNOUT";
+        default:               return "OTHER";
+    }
+}
+
 static void renderBootInfo() {
     BootDisplayInfo info;
     info.model           = DEVICE_MODEL;
@@ -51,14 +65,15 @@ static void renderBootInfo() {
     info.sdReady         = sdCache.isReady();
     info.volumePct       = settings.volumePct;
     info.brightnessPct   = settings.brightnessPct;
+    info.resetReason     = getResetReasonStr();
     display.showBootInfoScreen(info);
 }
 
 void setup() {
     Serial.begin(115200);
     delay(100);
-    Serial.printf("\n[QMS-CYD] Booting %s v%s (Isolated SoftAP Production Mode)\n",
-                  DEVICE_MODEL, FW_VERSION_STR);
+    Serial.printf("\n[QMS-CYD] Booting %s v%s (Reset=%s)\n",
+                  DEVICE_MODEL, FW_VERSION_STR, getResetReasonStr());
 
     devMgr.begin();
     devMgr.setLed(LedColor::Blue);

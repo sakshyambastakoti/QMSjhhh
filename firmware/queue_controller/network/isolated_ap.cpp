@@ -66,6 +66,8 @@ void IsolatedAp::begin(DeviceSettings* settings) {
         DEFAULT_AP_MAX_CONN  // max_connection = 1
     );
     WiFi.setSleep(false);
+    // Reduce peak RF TX current (~150 mA saved) to prevent USB brownouts during speaker playback
+    WiFi.setTxPower(WIFI_POWER_15dBm);
 
     // Suppress DHCP Option 3 (default gateway) as defense-in-depth
     esp_netif_t* apNetif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");

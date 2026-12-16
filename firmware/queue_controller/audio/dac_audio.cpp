@@ -54,7 +54,7 @@ bool DacAudio::begin(uint8_t volumePct, DeviceManager* devMgr) {
     xTaskCreatePinnedToCore(
         audioTaskTrampoline,
         "qms_audio_pcm",
-        4096,
+        6144,
         this,
         4,
         &taskHandle_,
@@ -141,18 +141,23 @@ void DacAudio::disableDacOutput() {
 }
 
 void DacAudio::writeMidpointRamp(bool fadeIn) {
-    constexpr size_t RAMP_FRAMES = 256;
-    uint16_t buf[RAMP_FRAMES * 2];
-    for (size_t i = 0; i < RAMP_FRAMES; ++i) {
-        uint8_t val = fadeIn
-            ? static_cast<uint8_t>((128 * i) / RAMP_FRAMES)
-            : static_cast<uint8_t>(128 - ((128 * i) / RAMP_FRAMES));
-        uint16_t word = static_cast<uint16_t>(val) << 8;
-        buf[i * 2]     = word;
-        buf[i * 2 + 1] = word;
+    // Gentle 32 ms ramp prevents SC8002B inrush spike & USB voltage sag on speaker wake-up
+    constexpr size_t RAMP_FRAMES = 512;
+    uint16_t buf[256 * 2];
+    for (size_t base = 0; base < RAMP_FRAMES; base += 256) {
+        size_t chunk = min<size_t>(256, RAMP_FRAMES - base);
+        for (size_t i = 0; i < chunk; ++i) {
+            size_t idx = base + i;
+            uint8_t val = fadeIn
+                ? static_cast<uint8_t>((128 * idx) / RAMP_FRAMES)
+                : static_cast<uint8_t>(128 - ((128 * idx) / RAMP_FRAMES));
+            uint16_t word = static_cast<uint16_t>(val) << 8;
+            buf[i * 2]     = word;
+            buf[i * 2 + 1] = word;
+        }
+        size_t written = 0;
+        i2s_write(DAC_I2S_PORT, buf, chunk * 4, &written, pdMS_TO_TICKS(50));
     }
-    size_t written = 0;
-    i2s_write(DAC_I2S_PORT, buf, sizeof(buf), &written, pdMS_TO_TICKS(50));
 }
 
 void DacAudio::flushZeroFrames(size_t frames) {
@@ -330,8 +335,8 @@ void DacAudio::servicePcmPlayback() {
     size_t frames = rawLen / 2;
     if (frames > 0) {
         uint16_t outBuf[CHUNK_SAMPLES * 2];
-        // Scale to 75% headroom at 100% volume so CYD's SC8002B never saturates
-        int32_t gainQ8 = (static_cast<int32_t>(volumePct_) * 192) / 100;
+        // USB-safe headroom scaling + peak clamp (+/-72 around 128) stops SC8002B Class-AB brownout spikes
+        int32_t gainQ8 = (static_cast<int32_t>(volumePct_) * 144) / 100;
 
         for (size_t i = 0; i < frames; ++i) {
             int16_t s16 = static_cast<int16_t>(
@@ -339,7 +344,7 @@ void DacAudio::servicePcmPlayback() {
                 (static_cast<uint16_t>(rawBuf[i * 2 + 1]) << 8)
             );
             int32_t s8     = s16 >> 8;
-            int32_t scaled = (s8 * gainQ8) >> 8;
+            int32_t scaled = constrain((s8 * gainQ8) >> 8, -72, 72);
             int32_t dac8   = constrain(128 + scaled, 0, 255);
             uint16_t word  = static_cast<uint16_t>(dac8) << 8;
 
@@ -366,7 +371,7 @@ void DacAudio::serviceChimeChunk() {
     uint16_t outBuf[CHUNK_SAMPLES * 2];
     uint32_t splitSample = AUDIO_SAMPLE_RATE * 32 / 100; // 320 ms E5 -> 580 ms C5
     size_t frames = 0;
-    float maxAmp = (static_cast<float>(volumePct_) / 100.0f) * 85.0f;
+    float maxAmp = min(72.0f, (static_cast<float>(volumePct_) / 100.0f) * 72.0f);
 
     while (frames < CHUNK_SAMPLES && chimeSampleIdx_ < chimeTotalSamples_) {
         bool firstTone    = chimeSampleIdx_ < splitSample;
