@@ -7,138 +7,164 @@ namespace {
 TFT_eSPI tft = TFT_eSPI();
 constexpr uint8_t BL_PWM_CH = 0;
 
-// Minimal Commercial Dark QMS Palette
-constexpr uint16_t COL_BG        = 0x0842; // Obsidian (#090D16)
-constexpr uint16_t COL_TOPBAR    = 0x10A3; // Dark slate (#111827)
-constexpr uint16_t COL_BORDER    = 0x2145; // Subtle hairline (#1F2937)
-constexpr uint16_t COL_LED_PANEL = 0x0000; // Deep matte LED window
-constexpr uint16_t COL_SEG_GHOST = 0x10C4; // Dim unlit LED ghost segment
-constexpr uint16_t COL_SEG_ON    = 0x07EC; // Crisp Emerald LED (#10B981)
-constexpr uint16_t COL_SEG_CALL  = 0xFEA0; // Bright Amber-Gold during active call
-constexpr uint16_t COL_CYAN      = 0x3E7F; // Soft Sky Cyan
-constexpr uint16_t COL_WARN      = 0xFD20; // Amber
-constexpr uint16_t COL_ERR       = 0xF9A6; // Soft Coral Red
-constexpr uint16_t COL_MUTED     = 0x8C71; // Cool Slate Text
+// Exact Pitch-Black + Glowing Red P10 Bank LED Matrix Palette
+constexpr uint16_t COL_BLACK       = 0x0000; // Pure pitch black
+constexpr uint16_t COL_DIVIDER     = 0x18E3; // Subtle dark hairline for boot screen
+constexpr uint16_t COL_HEADER_TXT  = 0x9CF3; // Clean muted silver-grey ("NOW SERVING")
+constexpr uint16_t COL_BOOT_BG     = 0x0841; // Deep obsidian for boot diagnostics
+constexpr uint16_t COL_BOOT_CARD   = 0x10A3;
 
-String lastTokenDrawn;
-String lastStatusDrawn;
-String lastCounterDrawn;
-String lastRightTopDrawn;
-String lastBottomLeftDrawn;
-String lastBottomRightDrawn;
-bool   lastHighlightDrawn = false;
-uint16_t lastDotColDrawn  = 0;
+// Glowing Red LED Dot Colors (outer halo + hot LED die core)
+constexpr uint16_t COL_LED_OUTER   = 0xE800; // Deep glowing red
+constexpr uint16_t COL_LED_CORE    = 0xFC8C; // Bright glowing red-white LED center
+constexpr uint16_t COL_FLASH_OUTER = 0xFA00; // Bright coral-amber flash on call
+constexpr uint16_t COL_FLASH_CORE  = 0xFFE8; // Hot yellow-white core on call
 
-// Segment bitmask: bit 0=A(top), 1=B(top-right), 2=C(bot-right), 3=D(bot), 4=E(bot-left), 5=F(top-left), 6=G(mid)
-uint8_t sevenSegMask(char ch) {
-    char c = toupper(static_cast<unsigned char>(ch));
-    switch (c) {
-        case '0': return 0b0111111;
-        case '1': return 0b0000110;
-        case '2': return 0b1011011;
-        case '3': return 0b1001111;
-        case '4': return 0b1100110;
-        case '5': return 0b1101101;
-        case '6': return 0b1111101;
-        case '7': return 0b0000111;
-        case '8': return 0b1111111;
-        case '9': return 0b1101111;
-        case '-': return 0b1000000;
-        case '_': return 0b0001000;
-        case 'A': return 0b1110111;
-        case 'B': return 0b1111100; // b
-        case 'C': return 0b0111001;
-        case 'D': return 0b1011110; // d
-        case 'E': return 0b1111001;
-        case 'F': return 0b1110001;
-        case 'G': return 0b0111101;
-        case 'H': return 0b1110110;
-        case 'I': return 0b0000110;
-        case 'J': return 0b0011110;
-        case 'L': return 0b0111000;
-        case 'N': return 0b1010100; // n
-        case 'O': return 0b0111111;
-        case 'P': return 0b1110011;
-        case 'Q': return 0b1100111; // q
-        case 'R': return 0b1010000; // r
-        case 'S': return 0b1101101;
-        case 'T': return 0b1111000; // t
-        case 'U': return 0b0111110;
-        case 'Y': return 0b1101110;
-        default:  return 0b0000000;
+constexpr uint16_t COL_DOT_ONLINE  = 0x07EC; // Emerald online indicator
+constexpr uint16_t COL_DOT_WAIT    = 0xFD20; // Amber waiting indicator
+constexpr uint16_t COL_DOT_AUDIO   = 0x3E7F; // Cyan audio active indicator
+constexpr uint16_t COL_DOT_ERR     = 0xF800; // Red lockout indicator
+
+String   lastTokDrawn;
+bool     lastFlashDrawn = false;
+uint16_t lastDotCol     = 0;
+
+// 10x11 Double-Stroke Bank P10 LED Matrix Font (10 bits per row, MSB = col 0)
+struct Glyph10x11 {
+    char ch;
+    uint16_t rows[11];
+};
+
+constexpr Glyph10x11 GLYPHS[] = {
+    {' ', {0,0,0,0,0,0,0,0,0,0,0}},
+    {'-', {0x000,0x000,0x000,0x000,0x3FE,0x3FE,0x000,0x000,0x000,0x000,0x000}},
+    {'_', {0x000,0x000,0x000,0x000,0x000,0x000,0x000,0x000,0x000,0x3FF,0x3FF}},
+    // 0: Double-stroke oval with 2x2 center pip (matches reference image)
+    {'0', {0x0FC,0x1FE,0x303,0x303,0x333,0x333,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'1', {0x030,0x070,0x0F0,0x1B0,0x030,0x030,0x030,0x030,0x030,0x1FE,0x1FE}},
+    {'2', {0x0FC,0x1FE,0x303,0x003,0x006,0x03C,0x0F0,0x1C0,0x300,0x3FF,0x3FF}},
+    {'3', {0x1FC,0x3FE,0x003,0x003,0x07E,0x07E,0x003,0x003,0x303,0x3FE,0x1FC}},
+    {'4', {0x01C,0x03C,0x06C,0x0CC,0x18C,0x30C,0x3FF,0x3FF,0x00C,0x00C,0x00C}},
+    {'5', {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FE,0x003,0x003,0x303,0x3FE,0x1FC}},
+    {'6', {0x0FC,0x1FE,0x300,0x300,0x3FC,0x3FE,0x303,0x303,0x303,0x1FE,0x0FC}},
+    // 7: Double-stroke top bar + diagonal sweep + vertical stem (matches reference image)
+    {'7', {0x3FF,0x3FF,0x003,0x006,0x00C,0x018,0x030,0x060,0x060,0x060,0x060}},
+    {'8', {0x0FC,0x1FE,0x303,0x303,0x1FE,0x1FE,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'9', {0x0FC,0x1FE,0x303,0x303,0x303,0x1FF,0x0FF,0x003,0x003,0x1FE,0x0FC}},
+    // A: 45-degree peaked double-stroke roof + crossbar + legs (matches reference image)
+    {'A', {0x030,0x078,0x0CC,0x186,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303}},
+    {'B', {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FE,0x303,0x303,0x303,0x3FE,0x3FC}},
+    {'C', {0x0FC,0x1FE,0x303,0x300,0x300,0x300,0x300,0x300,0x303,0x1FE,0x0FC}},
+    {'D', {0x3F8,0x3FC,0x306,0x303,0x303,0x303,0x303,0x303,0x306,0x3FC,0x3F8}},
+    {'E', {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FC,0x300,0x300,0x300,0x3FF,0x3FF}},
+    {'F', {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FC,0x300,0x300,0x300,0x300,0x300}},
+    {'G', {0x0FC,0x1FE,0x303,0x300,0x300,0x33F,0x33F,0x303,0x303,0x1FE,0x0FC}},
+    {'H', {0x303,0x303,0x303,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303,0x303}},
+    {'I', {0x1FE,0x1FE,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x1FE,0x1FE}},
+    {'J', {0x0FF,0x0FF,0x00C,0x00C,0x00C,0x00C,0x00C,0x30C,0x30C,0x1F8,0x0F0}},
+    {'K', {0x303,0x306,0x30C,0x318,0x3F0,0x3E0,0x330,0x318,0x30C,0x306,0x303}},
+    {'L', {0x300,0x300,0x300,0x300,0x300,0x300,0x300,0x300,0x300,0x3FF,0x3FF}},
+    {'M', {0x303,0x387,0x3CF,0x3FF,0x333,0x303,0x303,0x303,0x303,0x303,0x303}},
+    {'N', {0x303,0x383,0x3C3,0x363,0x333,0x31B,0x30F,0x307,0x303,0x303,0x303}},
+    {'O', {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'P', {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x300,0x300,0x300,0x300,0x300}},
+    {'Q', {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x333,0x31E,0x1FE,0x0FB}},
+    {'R', {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x330,0x318,0x30C,0x306,0x303}},
+    {'S', {0x0FC,0x1FE,0x303,0x300,0x1FC,0x0FE,0x003,0x003,0x303,0x1FE,0x0FC}},
+    {'T', {0x3FF,0x3FF,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030}},
+    {'U', {0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
+    {'V', {0x303,0x303,0x303,0x303,0x303,0x303,0x186,0x186,0x0CC,0x078,0x030}},
+    {'W', {0x303,0x303,0x303,0x303,0x303,0x333,0x333,0x3FF,0x1FE,0x186,0x102}},
+    {'X', {0x303,0x303,0x186,0x0CC,0x078,0x078,0x0CC,0x186,0x303,0x303,0x303}},
+    {'Y', {0x303,0x303,0x186,0x0CC,0x078,0x030,0x030,0x030,0x030,0x030,0x030}},
+    {'Z', {0x3FF,0x3FF,0x006,0x00C,0x018,0x030,0x060,0x0C0,0x180,0x3FF,0x3FF}}
+};
+
+const uint16_t* findGlyph(char raw) {
+    char c = static_cast<char>(toupper(static_cast<unsigned char>(raw)));
+    for (size_t i = 0; i < sizeof(GLYPHS) / sizeof(GLYPHS[0]); ++i) {
+        if (GLYPHS[i].ch == c) return GLYPHS[i].rows;
+    }
+    return GLYPHS[0].rows;
+}
+
+void drawLedPip(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t outerCol, uint16_t coreCol) {
+    tft.fillRoundRect(x, y, w, h, 1, outerCol);
+    if (w >= 4 && h >= 5) {
+        tft.fillRect(x + 1, y + 1, w - 2, h - 2, coreCol);
     }
 }
 
-void drawHorizSeg(int16_t x, int16_t y, int16_t len, int16_t t, uint16_t color) {
-    int16_t h = t / 2;
-    tft.fillRect(x + h, y, len - t, t, color);
-    tft.fillTriangle(x, y + h, x + h, y, x + h, y + t - 1, color);
-    tft.fillTriangle(x + len - 1, y + h, x + len - h - 1, y, x + len - h - 1, y + t - 1, color);
+void drawGlyph10x11(
+    int16_t x,
+    int16_t y,
+    int16_t stepX,
+    int16_t stepY,
+    int16_t dotW,
+    int16_t dotH,
+    char ch,
+    uint16_t outerCol,
+    uint16_t coreCol
+) {
+    const uint16_t* rows = findGlyph(ch);
+    for (uint8_t r = 0; r < 11; ++r) {
+        uint16_t bits = rows[r];
+        if (bits == 0) continue;
+        int16_t py = y + r * stepY;
+        for (uint8_t c = 0; c < 10; ++c) {
+            if (bits & (0x200U >> c)) {
+                drawLedPip(x + c * stepX, py, dotW, dotH, outerCol, coreCol);
+            }
+        }
+    }
 }
 
-void drawVertSeg(int16_t x, int16_t y, int16_t len, int16_t t, uint16_t color) {
-    int16_t h = t / 2;
-    tft.fillRect(x, y + h, t, len - t, color);
-    tft.fillTriangle(x + h, y, x, y + h, x + t - 1, y + h, color);
-    tft.fillTriangle(x + h, y + len - 1, x, y + len - h - 1, x + t - 1, y + len - h - 1, color);
-}
-
-void drawSevenSegDigit(int16_t x, int16_t y, int16_t w, int16_t h, int16_t t, char ch, uint16_t litCol, uint16_t ghostCol) {
-    uint8_t mask = sevenSegMask(ch);
-    int16_t gap = 2;
-    int16_t vLen = (h - t) / 2 - gap;
-    int16_t hLen = w - t - (gap * 2);
-    int16_t hx   = x + t / 2 + gap;
-    int16_t midY = y + (h - t) / 2;
-
-    drawHorizSeg(hx, y, hLen, t, (mask & 0x01) ? litCol : ghostCol);
-    drawVertSeg(x + w - t, y + t / 2 + gap, vLen, t, (mask & 0x02) ? litCol : ghostCol);
-    drawVertSeg(x + w - t, midY + t / 2 + gap, vLen, t, (mask & 0x04) ? litCol : ghostCol);
-    drawHorizSeg(hx, y + h - t, hLen, t, (mask & 0x08) ? litCol : ghostCol);
-    drawVertSeg(x, midY + t / 2 + gap, vLen, t, (mask & 0x10) ? litCol : ghostCol);
-    drawVertSeg(x, y + t / 2 + gap, vLen, t, (mask & 0x20) ? litCol : ghostCol);
-    drawHorizSeg(hx, midY, hLen, t, (mask & 0x40) ? litCol : ghostCol);
-}
-
-void renderSevenSegToken(const String& rawToken, bool highlight) {
-    constexpr int16_t boxX = 12;
-    constexpr int16_t boxY = 46;
-    constexpr int16_t boxW = 296;
-    constexpr int16_t boxH = 148;
-
-    tft.fillRoundRect(boxX, boxY, boxW, boxH, 8, COL_LED_PANEL);
-    tft.drawRoundRect(boxX, boxY, boxW, boxH, 8, highlight ? COL_SEG_CALL : COL_BORDER);
+void renderMainTokenBoard(const String& rawToken, bool flash) {
+    // Clear main display zone cleanly to pitch black
+    tft.fillRect(0, 48, 320, 192, COL_BLACK);
 
     String tok = rawToken;
     tok.trim();
+    tok.toUpperCase();
     if (tok.isEmpty()) tok = "---";
     if (tok.length() > 6) tok = tok.substring(0, 6);
 
-    uint8_t slots = tok.length() <= 4 ? 4 : static_cast<uint8_t>(tok.length());
-    while (tok.length() < slots) {
-        tok = " " + tok;
+    uint8_t len = static_cast<uint8_t>(tok.length());
+    int16_t stepX, dotW, charGap, stepY, dotH;
+    if (len <= 3) {
+        stepX = 8; dotW = 6; charGap = 12;
+        stepY = 14; dotH = 10;
+    } else if (len == 4) {
+        stepX = 7; dotW = 5; charGap = 8;
+        stepY = 14; dotH = 10;
+    } else if (len == 5) {
+        stepX = 5; dotW = 4; charGap = 7;
+        stepY = 13; dotH = 9;
+    } else {
+        stepX = 4; dotW = 3; charGap = 6;
+        stepY = 12; dotH = 8;
     }
 
-    int16_t digitW = (slots <= 4) ? 56 : (slots == 5 ? 44 : 36);
-    int16_t digitH = (slots <= 4) ? 98 : 86;
-    int16_t segT   = (slots <= 4) ? 10 : 8;
-    int16_t gapX   = (slots <= 4) ? 14 : 9;
+    int16_t glyphW = 9 * stepX + dotW;
+    int16_t glyphH = 10 * stepY + dotH;
+    int16_t totalW = len * glyphW + (len - 1) * charGap;
+    int16_t startX = (320 - totalW) / 2;
+    int16_t startY = 54 + (176 - glyphH) / 2;
 
-    int16_t totalW = slots * digitW + (slots - 1) * gapX;
-    int16_t startX = boxX + (boxW - totalW) / 2;
-    int16_t startY = boxY + 34;
+    uint16_t outerCol = flash ? COL_FLASH_OUTER : COL_LED_OUTER;
+    uint16_t coreCol  = flash ? COL_FLASH_CORE  : COL_LED_CORE;
 
-    uint16_t litColor = highlight ? COL_SEG_CALL : COL_SEG_ON;
-    for (uint8_t i = 0; i < slots; ++i) {
-        drawSevenSegDigit(
-            startX + i * (digitW + gapX),
+    for (uint8_t i = 0; i < len; ++i) {
+        drawGlyph10x11(
+            startX + i * (glyphW + charGap),
             startY,
-            digitW,
-            digitH,
-            segT,
+            stepX,
+            stepY,
+            dotW,
+            dotH,
             tok[i],
-            litColor,
-            COL_SEG_GHOST
+            outerCol,
+            coreCol
         );
     }
 }
@@ -159,10 +185,10 @@ bool CydDisplay::begin(uint8_t brightnessPct) {
 
     tft.init();
     tft.setRotation(1); // Landscape 320x240
-    tft.fillScreen(COL_BG);
+    tft.fillScreen(COL_BLACK);
 
-    // Boot state MUST clear to "---", never a stale fake number like 000
     token_         = "---";
+    counterNum_    = "01";
     statusText_    = "BOOT";
     uiInitialized_ = false;
     dirty_         = true;
@@ -176,22 +202,42 @@ void CydDisplay::setBrightness(uint8_t brightnessPct) {
 }
 
 void CydDisplay::setToken(const char* text, bool flash) {
+    setTokenWithCounter(text, nullptr, flash);
+}
+
+void CydDisplay::setTokenWithCounter(const char* text, const char* counterNumText, bool flash) {
     if (!mutex_) return;
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
-        String next = text ? String(text) : String("---");
-        next.trim();
-        if (next.isEmpty()) next = "---";
-        if (next != token_ || flash) {
-            token_ = next;
-            if (flash) {
-                flashActive_  = true;
-                flashUntilMs_ = millis() + 2500;
-                statusText_   = "CALLING";
-            } else {
-                statusText_   = "SERVING";
-            }
-            dirty_ = true;
+        String nextTok = text ? String(text) : String("---");
+        nextTok.trim();
+        if (nextTok.isEmpty()) nextTok = "---";
+
+        if (counterNumText) {
+            String c(counterNumText);
+            c.trim();
+            if (!c.isEmpty()) counterNum_ = c;
         }
+
+        token_ = nextTok;
+        if (flash && nextTok != "---") {
+            flashActive_  = true;
+            flashUntilMs_ = millis() + 1800;
+            statusText_   = "CALLING";
+        } else {
+            flashActive_ = false;
+            statusText_  = (nextTok == "---") ? "READY" : "SERVING";
+        }
+        dirty_ = true;
+        xSemaphoreGive(mutex_);
+    }
+}
+
+void CydDisplay::setCounterNumber(uint8_t counterNum) {
+    if (!mutex_) return;
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%02u", counterNum == 0 ? 1 : counterNum);
+        counterNum_ = String(buf);
         xSemaphoreGive(mutex_);
     }
 }
@@ -199,12 +245,7 @@ void CydDisplay::setToken(const char* text, bool flash) {
 void CydDisplay::setCounterLabel(const char* counterLabel) {
     if (!mutex_ || !counterLabel) return;
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
-        String next(counterLabel);
-        next.trim();
-        if (!next.isEmpty() && next != counterLabel_) {
-            counterLabel_ = next;
-            dirty_ = true;
-        }
+        counterLabel_ = String(counterLabel);
         xSemaphoreGive(mutex_);
     }
 }
@@ -241,11 +282,16 @@ void CydDisplay::setAudioBusy(bool busy) {
 void CydDisplay::setStatusText(const char* statusText) {
     if (!mutex_ || !statusText) return;
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(20)) == pdTRUE) {
-        String next(statusText);
-        if (next != statusText_) {
-            statusText_ = next;
-            dirty_      = true;
-        }
+        statusText_ = String(statusText);
+        xSemaphoreGive(mutex_);
+    }
+}
+
+void CydDisplay::forceRedraw() {
+    if (!mutex_) return;
+    if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
+        uiInitialized_ = false;
+        dirty_         = true;
         xSemaphoreGive(mutex_);
     }
 }
@@ -279,17 +325,12 @@ void CydDisplay::service() {
 }
 
 void CydDisplay::renderDashboard() {
-    String tok, ctr, stat, ssid, ip;
-    bool cliOk = false, macLock = false, authLock = false, busy = false, flash = false;
+    String tok;
+    bool cliOk = false, authLock = false, busy = false, flash = false;
 
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
         tok      = token_;
-        ctr      = counterLabel_;
-        stat     = statusText_;
-        ssid     = apSsid_;
-        ip       = apIp_;
         cliOk    = clientConnected_;
-        macLock  = macLocked_;
         authLock = authLocked_;
         busy     = audioBusy_;
         flash    = flashActive_;
@@ -300,108 +341,79 @@ void CydDisplay::renderDashboard() {
     }
 
     if (!uiInitialized_) {
-        tft.fillScreen(COL_BG);
-        tft.fillRect(0, 0, 320, 36, COL_TOPBAR);
-        tft.drawFastHLine(0, 36, 320, COL_BORDER);
-        tft.fillRect(0, 204, 320, 36, COL_TOPBAR);
-        tft.drawFastHLine(0, 204, 320, COL_BORDER);
+        tft.fillScreen(COL_BLACK);
 
-        lastTokenDrawn       = "";
-        lastStatusDrawn      = "";
-        lastCounterDrawn     = "";
-        lastRightTopDrawn    = "";
-        lastBottomLeftDrawn  = "";
-        lastBottomRightDrawn = "";
-        lastDotColDrawn      = 0;
-        uiInitialized_       = true;
+        // Exact "NOW SERVING" bold clean header on pitch black
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(COL_HEADER_TXT, COL_BLACK);
+        tft.drawString("NOW SERVING", 160, 26, 4);
+
+        lastTokDrawn   = "";
+        lastFlashDrawn = false;
+        lastDotCol     = 0xFFFF;
+        uiInitialized_ = true;
     }
 
-    String badge;
-    uint16_t dotCol;
-    if (authLock) {
-        badge  = "LOCKED";
-        dotCol = COL_ERR;
-    } else if (cliOk) {
-        badge  = "ONLINE";
-        dotCol = COL_SEG_ON;
-    } else {
-        badge  = "WAIT PC";
-        dotCol = COL_WARN;
+    // Tiny 3px status dot in top-right corner
+    uint16_t dotCol = authLock ? COL_DOT_ERR : (busy ? COL_DOT_AUDIO : (cliOk ? COL_DOT_ONLINE : COL_DOT_WAIT));
+    if (dotCol != lastDotCol) {
+        tft.fillCircle(310, 10, 3, dotCol);
+        lastDotCol = dotCol;
     }
 
-    if (ctr != lastCounterDrawn || badge != lastRightTopDrawn || dotCol != lastDotColDrawn) {
-        tft.fillRect(0, 0, 320, 35, COL_TOPBAR);
-        tft.setTextDatum(ML_DATUM);
-        tft.setTextColor(TFT_WHITE, COL_TOPBAR);
-        tft.drawString(ctr, 12, 18, 4);
-
-        tft.fillCircle(232, 18, 4, dotCol);
-        tft.setTextDatum(ML_DATUM);
-        tft.setTextColor(dotCol, COL_TOPBAR);
-        tft.drawString(badge, 242, 18, 2);
-
-        lastCounterDrawn  = ctr;
-        lastRightTopDrawn = badge;
-        lastDotColDrawn   = dotCol;
-    }
-
-    String effectiveStatus = busy ? "AUDIO" : stat;
-    if (tok != lastTokenDrawn || effectiveStatus != lastStatusDrawn || flash != lastHighlightDrawn) {
-        renderSevenSegToken(tok, flash);
-
-        tft.setTextDatum(TL_DATUM);
-        tft.setTextColor(busy ? COL_CYAN : (flash ? COL_SEG_CALL : COL_MUTED), COL_LED_PANEL);
-        tft.drawString(effectiveStatus, 24, 54, 2);
-
-        tft.setTextDatum(TR_DATUM);
-        tft.setTextColor(COL_MUTED, COL_LED_PANEL);
-        tft.drawString("TOKEN", 296, 54, 2);
-
-        lastTokenDrawn     = tok;
-        lastStatusDrawn    = effectiveStatus;
-        lastHighlightDrawn = flash;
-    }
-
-    String bLeft  = ssid + " " + ip;
-    String bRight = macLock ? "MAC LOCK" : "PAIR OPEN";
-    if (bLeft != lastBottomLeftDrawn || bRight != lastBottomRightDrawn) {
-        tft.fillRect(0, 205, 320, 35, COL_TOPBAR);
-        tft.setTextDatum(ML_DATUM);
-        tft.setTextColor(COL_CYAN, COL_TOPBAR);
-        tft.drawString(bLeft, 10, 222, 2);
-
-        tft.setTextDatum(MR_DATUM);
-        tft.setTextColor(macLock ? COL_SEG_ON : COL_WARN, COL_TOPBAR);
-        tft.drawString(bRight, 310, 222, 2);
-
-        lastBottomLeftDrawn  = bLeft;
-        lastBottomRightDrawn = bRight;
+    if (tok != lastTokDrawn || flash != lastFlashDrawn) {
+        renderMainTokenBoard(tok, flash);
+        lastTokDrawn   = tok;
+        lastFlashDrawn = flash;
     }
 }
 
-void CydDisplay::showBootBanner(const String& apSsid, const String& apIp) {
+void CydDisplay::showBootInfoScreen(const BootDisplayInfo& info) {
     uiInitialized_ = false;
-    tft.fillScreen(COL_BG);
+    tft.fillScreen(COL_BOOT_BG);
+
+    tft.fillRect(0, 0, 320, 30, COL_BOOT_CARD);
+    tft.setTextDatum(ML_DATUM);
+    tft.setTextColor(COL_DOT_AUDIO, COL_BOOT_CARD);
+    tft.drawString("QMS CYD BOOT INFO", 12, 15, 2);
+    tft.setTextDatum(MR_DATUM);
+    tft.setTextColor(COL_HEADER_TXT, COL_BOOT_CARD);
+    tft.drawString("v" + info.fwVersion, 308, 15, 2);
+
+    auto row = [](int16_t y, const char* key, const String& val, uint16_t valCol) {
+        tft.setTextDatum(TL_DATUM);
+        tft.setTextColor(COL_HEADER_TXT, COL_BOOT_BG);
+        tft.drawString(key, 14, y, 2);
+        tft.setTextColor(valCol, COL_BOOT_BG);
+        tft.drawString(val, 112, y, 2);
+    };
+
+    row(38,  "Hardware:", info.model, TFT_WHITE);
+    row(58,  "SoftAP:",   info.apSsid + " (Ch " + String(info.apChannel) + ")", COL_DOT_AUDIO);
+    row(78,  "API IP:",   info.apIp + " (Opt3 OFF)", COL_DOT_ONLINE);
+    row(98,  "MAC Lock:", info.macLocked ? ("LOCKED " + info.allowedMac) : String("OPEN (Hold BOOT 3s)"), info.macLocked ? COL_DOT_ONLINE : COL_DOT_WAIT);
+    row(118, "Client:",   info.clientConnected ? ("Connected " + info.clientMac) : String("Waiting for PC ESP-LINK..."), info.clientConnected ? COL_DOT_ONLINE : COL_DOT_WAIT);
+    row(138, "Counter:",  info.counterLabel + " (#" + String(info.counterNumber) + ")", TFT_WHITE);
+    row(158, "Audio:",    "GPIO26 DAC | 16kHz | Vol " + String(info.volumePct) + "%", TFT_WHITE);
+    row(178, "System:",   String("SD: ") + (info.sdReady ? "OK" : "NONE") + " | WDT: 5s | Bri: " + String(info.brightnessPct) + "%", COL_HEADER_TXT);
+
+    tft.drawFastHLine(12, 206, 296, COL_DIVIDER);
     tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(COL_CYAN, COL_BG);
-    tft.drawString("QMS CYD NODE", 160, 74, 4);
-    tft.setTextColor(TFT_WHITE, COL_BG);
-    tft.drawString("AP: " + apSsid + " (" + apIp + ")", 160, 114, 2);
-    tft.setTextColor(COL_MUTED, COL_BG);
-    tft.drawString("v" + String(FW_VERSION_STR) + "  |  16kHz PCM  |  TWDT 5s", 160, 144, 2);
+    tft.setTextColor(COL_DOT_ONLINE, COL_BOOT_BG);
+    tft.drawString("Starting NOW SERVING Display...", 160, 222, 2);
 }
 
 void CydDisplay::showOtaProgress(const String& title, uint8_t pct) {
     uiInitialized_ = false;
-    tft.fillScreen(COL_BG);
+    tft.fillScreen(COL_BLACK);
     tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(COL_CYAN, COL_BG);
+    tft.setTextColor(COL_DOT_AUDIO, COL_BLACK);
     tft.drawString(title, 160, 82, 4);
 
     tft.drawRect(30, 120, 260, 24, TFT_WHITE);
     int barW = map(constrain(pct, 0, 100), 0, 100, 0, 256);
-    tft.fillRect(32, 122, barW, 20, COL_SEG_ON);
+    tft.fillRect(32, 122, barW, 20, COL_DOT_ONLINE);
 
-    tft.setTextColor(TFT_WHITE, COL_BG);
+    tft.setTextColor(TFT_WHITE, COL_BLACK);
     tft.drawString(String(pct) + "%", 160, 165, 4);
 }

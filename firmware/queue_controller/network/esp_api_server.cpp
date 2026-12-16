@@ -261,19 +261,20 @@ esp_err_t EspApiServer::handleToken(httpd_req_t* req) {
     bool dup = s->authMgr_->isDuplicateRequestId(reqId);
     if (!dup) {
         s->authMgr_->recordRequestId(reqId);
+        String ctrStr;
         if (inDoc["counter"].is<const char*>()) {
-            String ctr = inDoc["counter"].as<const char*>();
-            ctr.trim();
-            if (!ctr.isEmpty()) {
-                String label = ctr.startsWith("COUNTER") ? ctr : ("COUNTER " + ctr);
+            ctrStr = inDoc["counter"].as<const char*>();
+            ctrStr.trim();
+            if (!ctrStr.isEmpty()) {
+                String label = ctrStr.startsWith("COUNTER") ? ctrStr : ("COUNTER " + ctrStr);
                 s->display_->setCounterLabel(label.c_str());
             }
         }
         bool flash = inDoc["flash"] | true;
-        if (flash) {
+        if (ctrStr.isEmpty() && flash) {
             display_set_token(token.c_str());
         } else {
-            s->display_->setToken(token.c_str(), false);
+            s->display_->setTokenWithCounter(token.c_str(), ctrStr.isEmpty() ? nullptr : ctrStr.c_str(), flash);
         }
     }
 

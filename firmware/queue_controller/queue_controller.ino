@@ -32,6 +32,27 @@ OtaManager      otaMgr;
 // Runtime State (Zero flash writes during normal operation)
 // ============================================================================
 uint32_t lastStateSyncMs = 0;
+bool     bootScreenActive = true;
+uint32_t bootScreenUntilMs = 0;
+
+static void renderBootInfo() {
+    BootDisplayInfo info;
+    info.model           = DEVICE_MODEL;
+    info.fwVersion       = FW_VERSION_STR;
+    info.apSsid          = settings.apSsid;
+    info.apIp            = "192.168.147.1";
+    info.apChannel       = settings.apChannel;
+    info.counterLabel    = settings.counterLabel;
+    info.counterNumber   = settings.counterNumber;
+    info.macLocked       = settings.macAllowlistEnabled && !isolatedAp.isPairingOpen();
+    info.allowedMac      = DeviceManager::formatMac(settings.allowedMac);
+    info.clientConnected = isolatedAp.isClientConnected();
+    info.clientMac       = isolatedAp.getConnectedMac();
+    info.sdReady         = sdCache.isReady();
+    info.volumePct       = settings.volumePct;
+    info.brightnessPct   = settings.brightnessPct;
+    display.showBootInfoScreen(info);
+}
 
 void setup() {
     Serial.begin(115200);
@@ -49,8 +70,8 @@ void setup() {
 
     // Boot display cleanly to "---" (never a stale fake number like 000)
     display.begin(settings.brightnessPct);
+    display.setCounterNumber(settings.counterNumber);
     display.setCounterLabel(settings.counterLabel.c_str());
-    display.showBootBanner(settings.apSsid, "192.168.147.1");
 
     bool sdOk    = sdCache.begin();
     bool audioOk = audio.begin(settings.volumePct, &devMgr);
@@ -72,6 +93,11 @@ void setup() {
     // Initialize 5-second hardware Task Watchdog Timer on main loop task
     devMgr.initWatchdog();
 
+    // Show full connection/hardware boot info screen for 3 seconds before entering pitch-black bank display
+    renderBootInfo();
+    bootScreenActive  = true;
+    bootScreenUntilMs = millis() + 3000;
+
     // Mark OTA boot slot valid so bootloader never rolls back healthy firmware
     otaMgr.begin(
         &settings,
@@ -86,7 +112,6 @@ void setup() {
     );
     otaMgr.markFirmwareValid();
 
-    // Immediately render "---" dashboard
     display.setNetworkState(
         settings.apSsid.c_str(),
         "192.168.147.1",
@@ -94,7 +119,6 @@ void setup() {
         settings.macAllowlistEnabled && !isolatedAp.isPairingOpen(),
         authMgr.isLockedOut()
     );
-    display.service();
     Serial.println(F("[QMS-CYD] Ready. Type HELP in Serial Monitor for provisioning commands."));
 }
 
@@ -110,6 +134,13 @@ void loop() {
     }
 
     uint32_t now = millis();
+    if (bootScreenActive) {
+        if (now >= bootScreenUntilMs || display.getCurrentToken() != "---") {
+            bootScreenActive = false;
+            display.forceRedraw();
+        }
+    }
+
     if (now - lastStateSyncMs >= 150) {
         lastStateSyncMs = now;
         bool cliConnected = isolatedAp.isClientConnected();
@@ -137,6 +168,8 @@ void loop() {
         }
     }
 
-    display.service();
+    if (!bootScreenActive) {
+        display.service();
+    }
     delay(5);
 }
