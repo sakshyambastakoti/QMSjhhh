@@ -195,13 +195,13 @@
     clearBtn.addEventListener('click', async () => {
         try {
             await apiPost('/api/bridge/token', {
-                token: '---',
+                token: '0000',
                 counter: counterInput.value.trim() || '01',
                 flash: false,
                 announce: false
             });
-            displayedToken.textContent = '---';
-            log('Cleared display to ---');
+            displayedToken.textContent = '0000';
+            log('Cleared display to 0000');
         } catch (err) {
             log(`Error: ${err.message}`);
         }

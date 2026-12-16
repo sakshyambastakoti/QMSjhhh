@@ -135,7 +135,7 @@ void loop() {
 
     uint32_t now = millis();
     if (bootScreenActive) {
-        if (now >= bootScreenUntilMs || display.getCurrentToken() != "---") {
+        if (now >= bootScreenUntilMs || display.getCurrentToken() != "0000") {
             bootScreenActive = false;
             display.forceRedraw();
         }

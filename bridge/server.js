@@ -172,7 +172,7 @@ export function createBridgeServer(options = {}) {
                 broadcastUi('token', { token, counter, requestId, espResp });
 
                 let audioInfo = null;
-                if (announce && token !== '---') {
+                if (announce && token !== '---' && token !== '0000') {
                     // Synthesize & stream asynchronously in serialized queue so display updates < 40ms
                     enqueueAudioTask(async () => {
                         const { pcm, source } = await voiceEngine.synthesizeTokenAnnouncement(token, counter, voice);
